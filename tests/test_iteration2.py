@@ -25,6 +25,31 @@ def test_seal_numeric_still_works():
     bl = parse_bl_text("OOLU8909071/32715308/40HQ")
     assert bl.container_no == "OOLU8909071"
     assert bl.seal_no == "32715308"
+    assert bl.container_type == "40HQ"
+
+
+def test_seal_type_order_swapped():
+    # Some B/Ls write container/type/seal instead of container/seal/type.
+    bl = parse_bl_text("SHIPPER\nJXLU6250603/40HC/A4251358053\nN/M")
+    assert bl.container_no == "JXLU6250603"
+    assert bl.container_type == "40HC"
+    assert bl.seal_no == "A4251358053"
+
+
+def test_alpha_seal_classified_as_seal_not_type():
+    bl = parse_bl_text("TCNU2181599/YMAU972936/40HQ")
+    assert bl.seal_no == "YMAU972936"
+    assert bl.container_type == "40HQ"
+
+
+def test_empty_columns_template_does_not_crash(tmp_path):
+    from app.templates_store import TemplateStore
+    store = TemplateStore(str(tmp_path))
+    cfg = store.get("default")
+    cfg.ci.columns = []
+    doc = merge(parse_pi(PI), parse_loading(LD), parse_bl(BL))
+    wb = build_workbook(doc, cfg)  # must not raise
+    assert "CI" in wb.sheetnames
 
 
 def test_net_weight_is_gross_minus_1000():

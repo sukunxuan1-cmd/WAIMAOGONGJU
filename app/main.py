@@ -74,9 +74,25 @@ async def upload(
 
 
 @app.post("/api/generate")
-async def generate(doc: Document = Body(...), template_id: str = Body("default")):
+async def generate(payload: dict = Body(...)):
+    # Accept both {doc, template_id} (current UI) and a raw Document body
+    # (older cached UI) so a stale browser cache can't break generation.
+    if isinstance(payload, dict) and "doc" in payload:
+        doc_data = payload.get("doc") or {}
+        template_id = payload.get("template_id") or "default"
+    else:
+        doc_data = payload
+        template_id = "default"
+    try:
+        doc = Document(**doc_data)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"数据有误：{exc}") from exc
+
     template = store.get(template_id) or store.get("default")
-    content = generate_bytes(doc, template)
+    try:
+        content = generate_bytes(doc, template)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"生成失败：{exc}") from exc
     fname = f"CI_PL_{doc.pi_no or 'document'}.xlsx"
     return Response(
         content=content,

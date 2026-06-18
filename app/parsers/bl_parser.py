@@ -39,6 +39,16 @@ def _extract_text(path: str) -> str:
     return "\n".join(parts)
 
 
+def _is_container_type(tok: str) -> bool:
+    """Container size/type codes like 40HQ, 40HC, 20GP, 45HC, 40RH.
+
+    Pattern: 2 digits + 2-3 letters (+ optional trailing digit), short token.
+    Seal numbers (e.g. 32715308, YMAU972936, A4251358053) won't match this.
+    """
+    tok = tok.replace("'", "").replace('"', "").upper()
+    return bool(re.fullmatch(r"\d{2}[A-Z]{2,3}\d?", tok))
+
+
 def parse_bl(path: str) -> BlData:
     """Read the PDF text, then parse it."""
     return parse_bl_text(_extract_text(path))
@@ -49,14 +59,28 @@ def parse_bl_text(text: str) -> BlData:
     unit-tested with synthetic text)."""
     bl = BlData(raw_text=text)
 
-    # Container / seal: e.g. "OOLU8909071/32715308/40HQ" or
-    # "TCNU2181599/YMAU972936/40HQ" (seal can be alphanumeric).
-    m = re.search(r"([A-Z]{4}\d{7})\s*/\s*([A-Z0-9]+)\s*/\s*([A-Z0-9'\"]+)", text)
+    # Container / seal / type are written together but the ORDER varies between
+    # carriers, e.g.:
+    #   OOLU8909071/32715308/40HQ   -> container / seal / type
+    #   JXLU6250603/40HC/A4251358053 -> container / type / seal
+    # So we find the container number, then classify the two other tokens.
+    m = re.search(
+        r"([A-Z]{4}\d{6,7})\s*/\s*([A-Z0-9'\"]+)\s*/\s*([A-Z0-9'\"]+)", text
+    )
     if m:
-        bl.container_no, bl.seal_no, bl.container_type = m.group(1), m.group(2), m.group(3)
+        bl.container_no = m.group(1)
+        t2, t3 = m.group(2), m.group(3)
+        if _is_container_type(t2) and not _is_container_type(t3):
+            bl.container_type, bl.seal_no = t2, t3
+        elif _is_container_type(t3) and not _is_container_type(t2):
+            bl.seal_no, bl.container_type = t2, t3
+        else:
+            # Ambiguous: fall back to the common container/seal/type order.
+            bl.seal_no, bl.container_type = t2, t3
+            bl.warnings.append("提单柜号/封号顺序不确定，请人工核对封号")
     else:
         # Fallback: a lone container number anywhere.
-        m2 = re.search(r"\b([A-Z]{4}\d{7})\b", text)
+        m2 = re.search(r"\b([A-Z]{4}\d{6,7})\b", text)
         if m2:
             bl.container_no = m2.group(1)
         bl.warnings.append("提单未能可靠识别 柜号/封号，请人工核对")

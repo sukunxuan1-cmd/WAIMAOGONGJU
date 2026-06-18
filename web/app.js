@@ -158,7 +158,11 @@ $("btnGenerate").addEventListener("click", async () => {
   const body={ doc: doc, template_id: $("tplSelect").value || "default" };
   const res=await fetch("/api/generate",{method:"POST",headers:{"Content-Type":"application/json"},
     body:JSON.stringify(body)});
-  if(!res.ok){ alert("生成失败"); return; }
+  if(!res.ok){
+    let msg="生成失败";
+    try{ const e=await res.json(); if(e.detail) msg = typeof e.detail==="string"?e.detail:JSON.stringify(e.detail); }catch(_){}
+    alert(msg); return;
+  }
   const blob=await res.blob();
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
   a.download=`CI_PL_${doc.pi_no||"document"}.xlsx`; a.click(); URL.revokeObjectURL(a.href);

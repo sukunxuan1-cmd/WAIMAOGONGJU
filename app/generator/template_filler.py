@@ -50,6 +50,12 @@ def _set(ws, row, col, value, *, size=12, bold=False, align="center", border=Fal
 
 
 def _merge(ws, r1, c1, r2, c2):
+    """Merge a range, but skip degenerate/invalid ranges (single cell or
+    start > end) so unusual column counts can never raise."""
+    if c1 < 1 or c2 < 1 or r1 < 1 or r2 < 1:
+        return
+    if r1 > r2 or c1 > c2 or (r1 == r2 and c1 == c2):
+        return
     ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
 
 
@@ -78,26 +84,34 @@ def _build_sheet(ws, doc: Document, sheet: SheetTemplate, cfg: TemplateConfig):
     category = cfg.product_category or doc.product_category
     trade_term = cfg.trade_term_default or doc.trade_term
 
+    if n == 0:
+        _set(ws, 2, 1, sheet.title, size=20, bold=True)
+        return 3
+
     for i, col in enumerate(cols, start=1):
         ws.column_dimensions[_col(i)].width = col.width
 
     # ---- header block (shared) ----
+    # Right column holds PO/PI/DATE; left holds consignee. Compute a split that
+    # never overlaps for any column count.
+    rcol = (n - 1) if n >= 4 else n
+    left_end = rcol - 1
+
     _merge(ws, 2, 1, 2, n)
     _set(ws, 2, 1, sheet.title, size=20, bold=True)
     _merge(ws, 3, 1, 3, n)
     _set(ws, 3, 1, "ORIGINAL", size=16)
 
-    last2 = max(1, n - 1)
-    _merge(ws, 4, last2, 4, n)
-    _set(ws, 4, last2, f"P.O. NO.:{doc.po_no}", align="right")
-    _merge(ws, 5, 1, 5, max(1, n - 2))
+    _merge(ws, 4, rcol, 4, n)
+    _set(ws, 4, rcol, f"P.O. NO.:{doc.po_no}", align="right")
+    _merge(ws, 5, 1, 5, left_end)
     _set(ws, 5, 1, doc.consignee_name, align="left")
-    _merge(ws, 5, last2, 5, n)
-    _set(ws, 5, last2, f"NO.:{doc.pi_no}", align="right")
-    _merge(ws, 6, 1, 6, max(1, n - 2))
+    _merge(ws, 5, rcol, 5, n)
+    _set(ws, 5, rcol, f"NO.:{doc.pi_no}", align="right")
+    _merge(ws, 6, 1, 6, left_end)
     _set(ws, 6, 1, doc.consignee_address, align="left")
-    _merge(ws, 6, last2, 6, n)
-    _set(ws, 6, last2, f"DATE:{doc.date}", align="right")
+    _merge(ws, 6, rcol, 6, n)
+    _set(ws, 6, rcol, f"DATE:{doc.date}", align="right")
     _merge(ws, 8, 1, 8, n)
     _set(ws, 8, 1, doc.shipped_line(), align="left")
 
@@ -129,8 +143,8 @@ def _build_sheet(ws, doc: Document, sheet: SheetTemplate, cfg: TemplateConfig):
     _merge(ws, cat, 1, cat, first_run_end)
     _set(ws, cat, 1, category, border=True)
     if sheet.show_trade_term and trade_term:
-        _merge(ws, cat, last2, cat, n)
-        _set(ws, cat, last2, trade_term, border=True)
+        _merge(ws, cat, rcol, cat, n)
+        _set(ws, cat, rcol, trade_term, border=True)
 
     # ---- product rows ----
     row = cat + 1
