@@ -1,10 +1,14 @@
-"""FastAPI app: upload PI + B/L + loading detail -> editable preview -> download CI&PL."""
+"""FastAPI app: upload PI + B/L + loading detail -> editable preview -> download CI&PL.
+
+Supports per-customer layout templates (configured in the web UI, auto-matched by
+consignee, manually switchable).
+"""
 from __future__ import annotations
 
 import os
 import tempfile
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -14,10 +18,13 @@ from app.parsers.bl_parser import parse_bl
 from app.parsers.loading_parser import parse_loading
 from app.parsers.merge import merge
 from app.parsers.pi_parser import parse_pi
+from app.templates_store import TemplateConfig, TemplateStore
 
 app = FastAPI(title="CI & PL Generator")
 
-WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "web")
+ROOT = os.path.dirname(os.path.dirname(__file__))
+WEB_DIR = os.path.join(ROOT, "web")
+store = TemplateStore(os.path.join(ROOT, "data", "templates"))
 
 
 def _save_temp(upload: UploadFile, suffix: str) -> str:
@@ -29,7 +36,6 @@ def _save_temp(upload: UploadFile, suffix: str) -> str:
 
 def _doc_to_dict(doc: Document) -> dict:
     data = doc.model_dump()
-    # include computed totals for the preview UI
     data["total_pkgs"] = doc.total_pkgs
     data["total_pcs"] = doc.total_pcs
     data["total_cbm"] = doc.total_cbm
@@ -37,6 +43,7 @@ def _doc_to_dict(doc: Document) -> dict:
     return data
 
 
+# --------------------------- upload / generate --------------------------- #
 @app.post("/api/upload")
 async def upload(
     pi: UploadFile = File(...),
@@ -50,8 +57,10 @@ async def upload(
         pi_data = parse_pi(pi_path)
         ld_data = parse_loading(ld_path)
         bl_data = parse_bl(bl_path)
-        doc = merge(pi_data, ld_data, bl_data)
-    except Exception as exc:  # surface parse failures to the UI
+        matched = store.match(bl_data.consignee_name)
+        cfg = store.get(matched)
+        doc = merge(pi_data, ld_data, bl_data, net_offset=cfg.net_offset if cfg else 1000)
+    except Exception as exc:
         raise HTTPException(status_code=422, detail=f"解析失败：{exc}") from exc
     finally:
         for p in (pi_path, bl_path, ld_path):
@@ -59,12 +68,15 @@ async def upload(
                 os.remove(p)
             except OSError:
                 pass
-    return JSONResponse(_doc_to_dict(doc))
+    payload = _doc_to_dict(doc)
+    payload["matched_template_id"] = matched
+    return JSONResponse(payload)
 
 
 @app.post("/api/generate")
-async def generate(doc: Document):
-    content = generate_bytes(doc)
+async def generate(doc: Document = Body(...), template_id: str = Body("default")):
+    template = store.get(template_id) or store.get("default")
+    content = generate_bytes(doc, template)
     fname = f"CI_PL_{doc.pi_no or 'document'}.xlsx"
     return Response(
         content=content,
@@ -73,6 +85,45 @@ async def generate(doc: Document):
     )
 
 
+# ------------------------------ templates -------------------------------- #
+@app.get("/api/templates")
+async def list_templates():
+    return [
+        {"id": t.id, "name": t.name, "customer_match": t.customer_match,
+         "is_default": t.is_default}
+        for t in store.list()
+    ]
+
+
+@app.get("/api/templates/{tid}")
+async def get_template(tid: str):
+    t = store.get(tid)
+    if not t:
+        raise HTTPException(status_code=404, detail="模板不存在")
+    return t.model_dump()
+
+
+@app.post("/api/templates")
+async def create_template(cfg: TemplateConfig):
+    if store.get(cfg.id):
+        raise HTTPException(status_code=409, detail="模板 id 已存在")
+    return store.save(cfg).model_dump()
+
+
+@app.put("/api/templates/{tid}")
+async def update_template(tid: str, cfg: TemplateConfig):
+    cfg.id = tid
+    return store.save(cfg).model_dump()
+
+
+@app.delete("/api/templates/{tid}")
+async def delete_template(tid: str):
+    if not store.delete(tid):
+        raise HTTPException(status_code=400, detail="默认模板不可删除或不存在")
+    return {"ok": True}
+
+
+# -------------------------------- static --------------------------------- #
 @app.get("/")
 async def index():
     return FileResponse(os.path.join(WEB_DIR, "index.html"))

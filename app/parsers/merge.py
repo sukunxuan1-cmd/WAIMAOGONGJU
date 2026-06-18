@@ -18,6 +18,7 @@ def merge(
     loading: LoadingData,
     bl: BlData,
     doc_date: Optional[str] = None,
+    net_offset: float = 1000,
 ) -> Document:
     doc = Document()
 
@@ -54,7 +55,10 @@ def merge(
     doc.container_no = bl.container_no
     doc.seal_no = bl.seal_no
     doc.total_gross_weight = bl.gross_weight   # authoritative weight = B/L
-    doc.total_net_weight = None                # no single reliable source; user fills
+    # Net weight is generally gross - 1000kg (packaging); editable in preview.
+    doc.total_net_weight = (
+        round(bl.gross_weight - net_offset, 3) if bl.gross_weight else None
+    )
 
     # Cross-checks -> warnings (do not block).
     if bl.po_no and pi.po_no and bl.po_no != pi.po_no:

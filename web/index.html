@@ -8,9 +8,10 @@
   * { box-sizing: border-box; }
   body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
          margin: 0; background: #f4f6f8; color: #1f2933; }
-  header { background: #1f3a5f; color: #fff; padding: 16px 28px; }
-  header h1 { margin: 0; font-size: 20px; }
-  header p { margin: 4px 0 0; font-size: 13px; opacity: .8; }
+  header { background: #1f3a5f; color: #fff; padding: 14px 28px; display:flex; align-items:center; gap:24px; }
+  header h1 { margin: 0; font-size: 18px; }
+  nav a { color: #cdd9ea; cursor: pointer; font-size: 14px; padding: 4px 2px; }
+  nav a.active { color: #fff; border-bottom: 2px solid #fff; }
   main { max-width: 1080px; margin: 24px auto; padding: 0 20px; }
   .card { background: #fff; border-radius: 10px; padding: 20px 24px; margin-bottom: 20px;
           box-shadow: 0 1px 3px rgba(0,0,0,.08); }
@@ -19,20 +20,21 @@
   .uploads label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
   .uploads .hint { font-weight: 400; color: #8492a6; font-size: 12px; }
   input[type=file] { width: 100%; font-size: 13px; }
-  input[type=text], input[type=number] { width: 100%; padding: 6px 8px; border: 1px solid #cbd2d9;
-          border-radius: 6px; font-size: 13px; }
+  input[type=text], input[type=number], select, textarea { width: 100%; padding: 6px 8px;
+          border: 1px solid #cbd2d9; border-radius: 6px; font-size: 13px; font-family: inherit; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; }
   .field label { display: block; font-size: 12px; color: #616e7c; margin-bottom: 4px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { border: 1px solid #e1e5ea; padding: 4px 6px; text-align: center; }
   th { background: #f0f3f7; font-weight: 600; }
-  td input { border: none; text-align: center; padding: 4px; }
-  td input:focus { outline: 2px solid #1f3a5f33; border-radius: 4px; }
-  .btn { background: #1f3a5f; color: #fff; border: 0; padding: 10px 22px; border-radius: 7px;
+  td input, td select { border: none; text-align: center; padding: 4px; }
+  .btn { background: #1f3a5f; color: #fff; border: 0; padding: 9px 20px; border-radius: 7px;
          font-size: 14px; cursor: pointer; }
   .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.sm { padding: 5px 12px; font-size: 13px; }
   .btn.secondary { background: #e4e9f0; color: #1f3a5f; }
-  .row-actions { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
+  .btn.danger { background: #fde2e2; color: #cf1322; }
+  .row-actions { display: flex; gap: 12px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
   .words { background: #f7f9fb; border: 1px dashed #cbd2d9; border-radius: 6px; padding: 10px 12px;
            font-size: 13px; margin-top: 10px; }
   .warnings { background: #fff7e6; border: 1px solid #ffd591; border-radius: 6px; padding: 10px 14px;
@@ -40,95 +42,117 @@
   .warnings ul { margin: 6px 0 0; padding-left: 18px; }
   .muted { color: #8492a6; font-size: 12px; }
   .link { color: #1f3a5f; cursor: pointer; font-size: 12px; }
-  #preview { display: none; }
   .err { color: #cf1322; font-size: 13px; margin-top: 8px; }
+  #preview, #view-templates { display: none; }
+  .tpl-layout { display: grid; grid-template-columns: 220px 1fr; gap: 18px; }
+  .tpl-list { list-style: none; margin: 0; padding: 0; }
+  .tpl-list li { padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .tpl-list li.active { background: #eaf0f8; font-weight: 600; }
+  .tpl-list li .tag { font-size: 11px; color: #8492a6; }
+  .selrow { display:flex; align-items:center; gap:10px; margin-bottom:14px; }
+  .selrow select { max-width: 320px; }
+  h3.sub { font-size: 13px; color:#1f3a5f; margin: 16px 0 6px; }
 </style>
 </head>
 <body>
 <header>
   <h1>CI &amp; PL 自动生成工具</h1>
-  <p>上传 PI、提单(PDF)、装柜明细 → 核对/编辑 → 下载 CI &amp; PL Excel</p>
+  <nav>
+    <a id="nav-gen" class="active">生成</a>
+    <a id="nav-tpl">模板管理</a>
+  </nav>
 </header>
 
 <main>
-  <div class="card">
-    <h2>1. 上传三个文件</h2>
-    <div class="uploads">
-      <div>
-        <label>PI（形式发票 .xls/.xlsx）<div class="hint">产品 CODE / 尺寸 / 单价 / PO&PI 号</div></label>
-        <input type="file" id="f_pi" accept=".xls,.xlsx">
-      </div>
-      <div>
-        <label>提单 B/L（.pdf）<div class="hint">柜号 / 封号 / 毛重 / 收货人</div></label>
-        <input type="file" id="f_bl" accept=".pdf">
-      </div>
-      <div>
-        <label>装柜明细（.xlsx）<div class="hint">CBM 体积（总立方数）</div></label>
-        <input type="file" id="f_ld" accept=".xls,.xlsx">
-      </div>
-    </div>
-    <div class="row-actions">
-      <button class="btn" id="btnUpload">解析并生成预览</button>
-      <span class="muted" id="uploadStatus"></span>
-    </div>
-    <div class="err" id="uploadErr"></div>
-  </div>
-
-  <div id="preview">
-    <div class="warnings" id="warnings" style="display:none"></div>
-
+  <!-- ============ 生成 ============ -->
+  <div id="view-generate">
     <div class="card">
-      <h2>2. 表头信息（可编辑）</h2>
-      <div class="grid2">
-        <div class="field"><label>客户 PO No.</label><input type="text" id="po_no"></div>
-        <div class="field"><label>我方 PI No.</label><input type="text" id="pi_no"></div>
-        <div class="field"><label>日期 DATE</label><input type="text" id="date"></div>
-        <div class="field"><label>币种</label><input type="text" id="currency"></div>
-        <div class="field"><label>收货人 抬头（来自提单）</label><input type="text" id="consignee_name"></div>
-        <div class="field"><label>收货人 地址</label><input type="text" id="consignee_address"></div>
-        <div class="field"><label>起运地 SHIPPED FROM</label><input type="text" id="shipped_from"></div>
-        <div class="field"><label>目的地 TO</label><input type="text" id="shipped_to"></div>
-        <div class="field"><label>品名 DESCRIPTION</label><input type="text" id="product_category"></div>
-        <div class="field"><label>贸易条款（CI 显示）</label><input type="text" id="trade_term"></div>
+      <h2>1. 上传三个文件</h2>
+      <div class="uploads">
+        <div><label>PI（形式发票 .xls/.xlsx）<div class="hint">产品 CODE / 尺寸 / 单价 / PO&amp;PI 号</div></label>
+          <input type="file" id="f_pi" accept=".xls,.xlsx"></div>
+        <div><label>提单 B/L（.pdf）<div class="hint">柜号 / 封号 / 毛重 / 收货人</div></label>
+          <input type="file" id="f_bl" accept=".pdf"></div>
+        <div><label>装柜明细（.xlsx）<div class="hint">CBM 体积（总立方数）</div></label>
+          <input type="file" id="f_ld" accept=".xls,.xlsx"></div>
       </div>
+      <div class="row-actions">
+        <button class="btn" id="btnUpload">解析并生成预览</button>
+        <span class="muted" id="uploadStatus"></span>
+      </div>
+      <div class="err" id="uploadErr"></div>
     </div>
 
-    <div class="card">
-      <h2>3. 产品明细（PI 价格 + 装柜明细 CBM）</h2>
-      <table id="lines">
-        <thead><tr>
+    <div id="preview">
+      <div class="warnings" id="warnings" style="display:none"></div>
+
+      <div class="card">
+        <div class="selrow">
+          <strong style="font-size:14px">客户版式：</strong>
+          <select id="tplSelect"></select>
+          <span class="muted" id="tplMatchHint"></span>
+        </div>
+
+        <h2>2. 表头信息（可编辑）</h2>
+        <div class="grid2">
+          <div class="field"><label>客户 PO No.</label><input type="text" id="po_no"></div>
+          <div class="field"><label>我方 PI No.</label><input type="text" id="pi_no"></div>
+          <div class="field"><label>日期 DATE</label><input type="text" id="date"></div>
+          <div class="field"><label>币种</label><input type="text" id="currency"></div>
+          <div class="field"><label>收货人 抬头（来自提单）</label><input type="text" id="consignee_name"></div>
+          <div class="field"><label>收货人 地址</label><input type="text" id="consignee_address"></div>
+          <div class="field"><label>起运地 SHIPPED FROM</label><input type="text" id="shipped_from"></div>
+          <div class="field"><label>目的地 TO</label><input type="text" id="shipped_to"></div>
+          <div class="field"><label>品名 DESCRIPTION</label><input type="text" id="product_category"></div>
+          <div class="field"><label>贸易条款（CI 显示）</label><input type="text" id="trade_term"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>3. 产品明细（PI 价格 + 装柜明细 CBM）</h2>
+        <table id="lines"><thead><tr>
           <th>CODE</th><th>SIZE</th><th>PKGS</th><th>PCS</th><th>M3 / CBM</th>
           <th>UNIT PRICE</th><th>AMOUNT</th><th></th>
-        </tr></thead>
-        <tbody></tbody>
-      </table>
-      <span class="link" id="addLine">+ 增加产品行</span>
+        </tr></thead><tbody></tbody></table>
+        <span class="link" id="addLine">+ 增加产品行</span>
 
-      <h2 style="margin-top:20px">附加费用行（CI，如 FREIGHT DIFFERENCE）</h2>
-      <table id="extras">
-        <thead><tr><th>说明 (A 列)</th><th>备注 (B 列)</th><th>金额</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
-      <span class="link" id="addExtra">+ 增加附加行</span>
-    </div>
-
-    <div class="card">
-      <h2>4. 提单信息 &amp; 重量（可编辑）</h2>
-      <div class="grid2">
-        <div class="field"><label>柜号 CONTAINER NO.</label><input type="text" id="container_no"></div>
-        <div class="field"><label>封号 SEAL NO.</label><input type="text" id="seal_no"></div>
-        <div class="field"><label>总净重 N.W. (KGS)</label><input type="number" id="total_net_weight"></div>
-        <div class="field"><label>总毛重 G.W. (KGS，来自提单)</label><input type="number" id="total_gross_weight"></div>
+        <h2 style="margin-top:20px">附加费用行（CI，如 FREIGHT DIFFERENCE）</h2>
+        <table id="extras"><thead><tr><th>说明 (A 列)</th><th>备注 (B 列)</th><th>金额</th><th></th></tr></thead>
+          <tbody></tbody></table>
+        <span class="link" id="addExtra">+ 增加附加行</span>
       </div>
-      <div class="words" id="totalsLine"></div>
-      <div class="words" id="ciWords"></div>
-      <div class="words" id="plWords"></div>
-    </div>
 
-    <div class="card">
-      <div class="row-actions">
+      <div class="card">
+        <h2>4. 提单信息 &amp; 重量（可编辑）</h2>
+        <div class="grid2">
+          <div class="field"><label>柜号 CONTAINER NO.</label><input type="text" id="container_no"></div>
+          <div class="field"><label>封号 SEAL NO.</label><input type="text" id="seal_no"></div>
+          <div class="field"><label>总毛重 G.W. (KGS，来自提单)</label><input type="number" id="total_gross_weight"></div>
+          <div class="field"><label>总净重 N.W. (KGS，默认 毛重−1000)</label><input type="number" id="total_net_weight"></div>
+        </div>
+        <div class="words" id="totalsLine"></div>
+        <div class="words" id="ciWords"></div>
+        <div class="words" id="plWords"></div>
+      </div>
+
+      <div class="card"><div class="row-actions">
         <button class="btn" id="btnGenerate">生成并下载 CI &amp; PL</button>
         <span class="muted">生成的 Excel 含 CI、PL 两个工作表</span>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- ============ 模板管理 ============ -->
+  <div id="view-templates">
+    <div class="card">
+      <div class="tpl-layout">
+        <div>
+          <button class="btn sm" id="btnNewTpl" style="width:100%;margin-bottom:10px">+ 新建版式</button>
+          <ul class="tpl-list" id="tplList"></ul>
+        </div>
+        <div id="tplEditor">
+          <p class="muted">选择左侧一套版式进行编辑，或新建。</p>
+        </div>
       </div>
     </div>
   </div>

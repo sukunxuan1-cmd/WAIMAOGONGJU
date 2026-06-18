@@ -40,11 +40,18 @@ def _extract_text(path: str) -> str:
 
 
 def parse_bl(path: str) -> BlData:
-    text = _extract_text(path)
+    """Read the PDF text, then parse it."""
+    return parse_bl_text(_extract_text(path))
+
+
+def parse_bl_text(text: str) -> BlData:
+    """Parse B/L fields from already-extracted text (kept separate so it can be
+    unit-tested with synthetic text)."""
     bl = BlData(raw_text=text)
 
-    # Container / seal: e.g. "OOLU8909071/32715308/40HQ"
-    m = re.search(r"([A-Z]{4}\d{7})\s*/\s*(\d+)\s*/\s*([A-Z0-9'\"]+)", text)
+    # Container / seal: e.g. "OOLU8909071/32715308/40HQ" or
+    # "TCNU2181599/YMAU972936/40HQ" (seal can be alphanumeric).
+    m = re.search(r"([A-Z]{4}\d{7})\s*/\s*([A-Z0-9]+)\s*/\s*([A-Z0-9'\"]+)", text)
     if m:
         bl.container_no, bl.seal_no, bl.container_type = m.group(1), m.group(2), m.group(3)
     else:

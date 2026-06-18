@@ -1,9 +1,8 @@
-"""Build the CI + PL workbook (two sheets) from a Document, reproducing the
-layout/formatting of the customer's existing template.
+"""Build the CI + PL workbook (two sheets) from a Document + a TemplateConfig.
 
-We construct the workbook with openpyxl (rather than loading a binary .xls
-template) so the product table can grow/shrink with the number of lines while
-keeping consistent formatting.
+The product table is column-driven: each sheet template lists the columns to
+render (key/label/group), so different customers can have different columns
+without code changes.  The header block (PO/PI/date/consignee/shipped) is shared.
 """
 from __future__ import annotations
 
@@ -15,18 +14,13 @@ from openpyxl.utils import get_column_letter
 
 from app.generator.words import ci_total_say, pl_total_say
 from app.models import Document
-
-# Column layout: A..G = 1..7
-COLS = 7
+from app.templates_store import SheetTemplate, TemplateConfig, default_template
 
 _THIN = Side(style="thin")
 _BOX = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
 
-_COL_WIDTHS = {"A": 11, "B": 32, "C": 8, "D": 9, "E": 9, "F": 13, "G": 21}
-
 
 def _fmt_num(v):
-    """Show integers without trailing .0, keep decimals otherwise."""
     if v is None or v == "":
         return None
     if isinstance(v, float) and v.is_integer():
@@ -34,165 +28,182 @@ def _fmt_num(v):
     return v
 
 
-def _style_row(ws, row, *, border=True, align="center", bold=False, size=12):
-    for c in range(1, COLS + 1):
-        cell = ws.cell(row, c)
-        cell.font = Font(name="Arial", size=size, bold=bold)
-        cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
-        if border:
-            cell.border = _BOX
+def _font(size=12, bold=False):
+    return Font(name="Arial", size=size, bold=bold)
 
 
-def _set(ws, coord, value, *, size=12, bold=False, align="center"):
-    cell = ws[coord]
-    cell.value = value
-    cell.font = Font(name="Arial", size=size, bold=bold)
-    cell.alignment = Alignment(horizontal=align, vertical="center", wrap_text=True)
+def _align(h="center"):
+    return Alignment(horizontal=h, vertical="center", wrap_text=True)
+
+
+def _col(i):  # 1-based column index -> letter
+    return get_column_letter(i)
+
+
+def _set(ws, row, col, value, *, size=12, bold=False, align="center", border=False):
+    cell = ws.cell(row, col, value)
+    cell.font = _font(size, bold)
+    cell.alignment = _align(align)
+    if border:
+        cell.border = _BOX
     return cell
 
 
-def _merge(ws, rng):
-    ws.merge_cells(rng)
+def _merge(ws, r1, c1, r2, c2):
+    ws.merge_cells(start_row=r1, start_column=c1, end_row=r2, end_column=c2)
 
 
-def _build_sheet(ws, doc: Document, *, kind: str):
-    """kind = 'CI' or 'PL'."""
-    is_ci = kind == "CI"
+def _style_table_row(ws, row, ncols, *, align="center"):
+    for c in range(1, ncols + 1):
+        cell = ws.cell(row, c)
+        cell.font = _font(12)
+        cell.alignment = _align(align)
+        cell.border = _BOX
 
-    for col, w in _COL_WIDTHS.items():
-        ws.column_dimensions[col].width = w
 
-    # --- title ---
-    _merge(ws, "A2:G2")
-    _set(ws, "A2", "COMMERCIAL INVOICE" if is_ci else "PACKING LIST", size=20, bold=True)
+def _doc_total(doc: Document, key: str):
+    return {
+        "pkgs": doc.total_pkgs,
+        "pcs": doc.total_pcs,
+        "cbm": doc.total_cbm,
+        "amount": doc.total_amount,
+        "net_weight": doc.total_net_weight,
+        "gross_weight": doc.total_gross_weight,
+    }.get(key)
 
-    _merge(ws, "C3:F3")
-    _set(ws, "C3", "ORIGINAL", size=16)
 
-    # --- header right column ---
-    _merge(ws, "F4:G4")
-    _set(ws, "F4", f"P.O. NO.:{doc.po_no}", align="right")
-    _merge(ws, "A5:E5")
-    _set(ws, "A5", doc.consignee_name, align="left")
-    _merge(ws, "F5:G5")
-    _set(ws, "F5", f"NO.:{doc.pi_no}", align="right")
-    _merge(ws, "A6:E6")
-    _set(ws, "A6", doc.consignee_address, align="left")
-    _merge(ws, "F6:G6")
-    _set(ws, "F6", f"DATE:{doc.date}", align="right")
+def _build_sheet(ws, doc: Document, sheet: SheetTemplate, cfg: TemplateConfig):
+    cols = sheet.columns
+    n = len(cols)
+    category = cfg.product_category or doc.product_category
+    trade_term = cfg.trade_term_default or doc.trade_term
 
-    _merge(ws, "A8:G8")
-    _set(ws, "A8", doc.shipped_line(), align="left")
+    for i, col in enumerate(cols, start=1):
+        ws.column_dimensions[_col(i)].width = col.width
 
-    # --- table: group header (row 10) + sub header (row 11) ---
+    # ---- header block (shared) ----
+    _merge(ws, 2, 1, 2, n)
+    _set(ws, 2, 1, sheet.title, size=20, bold=True)
+    _merge(ws, 3, 1, 3, n)
+    _set(ws, 3, 1, "ORIGINAL", size=16)
+
+    last2 = max(1, n - 1)
+    _merge(ws, 4, last2, 4, n)
+    _set(ws, 4, last2, f"P.O. NO.:{doc.po_no}", align="right")
+    _merge(ws, 5, 1, 5, max(1, n - 2))
+    _set(ws, 5, 1, doc.consignee_name, align="left")
+    _merge(ws, 5, last2, 5, n)
+    _set(ws, 5, last2, f"NO.:{doc.pi_no}", align="right")
+    _merge(ws, 6, 1, 6, max(1, n - 2))
+    _set(ws, 6, 1, doc.consignee_address, align="left")
+    _merge(ws, 6, last2, 6, n)
+    _set(ws, 6, last2, f"DATE:{doc.date}", align="right")
+    _merge(ws, 8, 1, 8, n)
+    _set(ws, 8, 1, doc.shipped_line(), align="left")
+
+    # ---- table header: group row (10) + sub row (11) ----
     grp, sub = 10, 11
-    _style_row(ws, grp)
-    _style_row(ws, sub)
-    _merge(ws, f"A{grp}:B{grp}")
-    ws[f"A{grp}"] = "DESCRIPTION OF GOODS"
-    _merge(ws, f"C{grp}:E{grp}")
-    ws[f"C{grp}"] = "QUANTITY"
-    if is_ci:
-        ws[f"F{grp}"] = "UNIT PRICE"
-        ws[f"G{grp}"] = "AMOUNT"
-    else:
-        ws[f"F{grp}"] = "N.W."
-        ws[f"G{grp}"] = "G.W."
+    _style_table_row(ws, grp, n)
+    _style_table_row(ws, sub, n)
+    # merge consecutive equal groups on the group row
+    i = 0
+    while i < n:
+        j = i
+        g = cols[i].group
+        while j + 1 < n and cols[j + 1].group == g and g != "":
+            j += 1
+        if g:
+            _merge(ws, grp, i + 1, grp, j + 1)
+            _set(ws, grp, i + 1, g, border=True)
+        i = j + 1
+    for idx, col in enumerate(cols, start=1):
+        _set(ws, sub, idx, col.label, border=True)
 
-    ws[f"A{sub}"] = "MARKS"
-    ws[f"B{sub}"] = "SIZE"
-    ws[f"C{sub}"] = "PKGS"
-    ws[f"D{sub}"] = "PCS"
-    ws[f"E{sub}"] = "M3"
-    if is_ci:
-        ws[f"F{sub}"] = "USD/PCS"
-        ws[f"G{sub}"] = "(USD)"
-    else:
-        _merge(ws, f"F{sub}:G{sub}")
-        ws[f"F{sub}"] = "KGS"
-
-    # --- category / trade-term row (row 12) ---
+    # ---- category / trade-term row (12) ----
     cat = 12
-    _style_row(ws, cat)
-    _merge(ws, f"A{cat}:B{cat}")
-    ws[f"A{cat}"] = doc.product_category
-    if is_ci and doc.trade_term:
-        _merge(ws, f"F{cat}:G{cat}")
-        ws[f"F{cat}"] = doc.trade_term
+    _style_table_row(ws, cat, n)
+    # category text spans the first group's columns
+    first_run_end = 1
+    while first_run_end < n and cols[first_run_end].group == cols[0].group and cols[0].group:
+        first_run_end += 1
+    _merge(ws, cat, 1, cat, first_run_end)
+    _set(ws, cat, 1, category, border=True)
+    if sheet.show_trade_term and trade_term:
+        _merge(ws, cat, last2, cat, n)
+        _set(ws, cat, last2, trade_term, border=True)
 
-    # --- product lines ---
+    # ---- product rows ----
     row = cat + 1
     for line in doc.lines:
-        _style_row(ws, row)
-        ws.cell(row, 1, line.code)
-        ws.cell(row, 2, line.size)
-        ws.cell(row, 3, _fmt_num(line.pkgs))
-        ws.cell(row, 4, _fmt_num(line.pcs))
-        ws.cell(row, 5, _fmt_num(round(line.cbm, 3)))
-        if is_ci:
-            ws.cell(row, 6, _fmt_num(line.unit_price))
-            ws.cell(row, 7, _fmt_num(line.amount))
-        else:
-            ws.cell(row, 6, _fmt_num(line.net_weight))
-            ws.cell(row, 7, _fmt_num(line.gross_weight))
+        _style_table_row(ws, row, n)
+        for idx, col in enumerate(cols, start=1):
+            val = getattr(line, col.key, None)
+            if col.key == "cbm" and val is not None:
+                val = round(val, 3)
+            _set(ws, row, idx, _fmt_num(val), align=col.align, border=True)
         row += 1
 
-    # --- extra adjustment lines (CI only, e.g. FREIGHT DIFFERENCE) ---
-    if is_ci:
+    # ---- extra adjustment lines (e.g. FREIGHT DIFFERENCE) ----
+    if sheet.show_extras:
         for ex in doc.extra_lines:
-            _style_row(ws, row)
-            ws.cell(row, 1, ex.code)
-            if ex.note:
-                _merge(ws, f"B{row}:F{row}")
-                ws.cell(row, 2, ex.note)
-            ws.cell(row, 7, _fmt_num(ex.amount))
+            _style_table_row(ws, row, n)
+            _set(ws, row, 1, ex.code, border=True)
+            if ex.note and n >= 3:
+                _merge(ws, row, 2, row, n - 1)
+                _set(ws, row, 2, ex.note, border=True)
+            _set(ws, row, n, _fmt_num(ex.amount), border=True)
             row += 1
 
-    # --- total row ---
-    _style_row(ws, row, bold=False)
-    ws.cell(row, 1, "TOTAL")
-    ws.cell(row, 3, _fmt_num(doc.total_pkgs))
-    ws.cell(row, 4, _fmt_num(doc.total_pcs))
-    ws.cell(row, 5, _fmt_num(doc.total_cbm))
-    if is_ci:
-        ws.cell(row, 7, _fmt_num(doc.total_amount))
-    else:
-        ws.cell(row, 6, _fmt_num(doc.total_net_weight))
-        ws.cell(row, 7, _fmt_num(doc.total_gross_weight))
+    # ---- total row ----
+    _style_table_row(ws, row, n)
+    _set(ws, row, 1, "TOTAL", border=True)
+    for idx, col in enumerate(cols, start=1):
+        if col.key in sheet.total_keys:
+            _set(ws, row, idx, _fmt_num(_doc_total(doc, col.key)), border=True)
     row += 1
 
-    # --- words row ---
-    _style_row(ws, row, align="left")
-    _merge(ws, f"A{row}:G{row}")
-    ws.cell(row, 1, ci_total_say(doc.total_amount, doc.currency) if is_ci
-            else pl_total_say(int(doc.total_pkgs)))
-    row += 1
+    # ---- words row ----
+    if sheet.words != "none":
+        _style_table_row(ws, row, n, align="left")
+        _merge(ws, row, 1, row, n)
+        text = (ci_total_say(doc.total_amount, cfg.currency)
+                if sheet.words == "money" else pl_total_say(int(doc.total_pkgs)))
+        _set(ws, row, 1, text, align="left", border=True)
+        row += 1
 
-    # --- container / seal rows ---
+    # ---- custom notes ----
+    for note in cfg.notes:
+        _style_table_row(ws, row, n, align="left")
+        _merge(ws, row, 1, row, n)
+        _set(ws, row, 1, note, align="left", border=True)
+        row += 1
+
+    # ---- container / seal ----
     for label, value in (
         ("CONTAINER NO. :  ", doc.container_no),
         ("SEAL NO.:  ", doc.seal_no),
     ):
-        _style_row(ws, row, align="left")
-        _merge(ws, f"A{row}:G{row}")
-        ws.cell(row, 1, f"{label}{value}")
+        _style_table_row(ws, row, n, align="left")
+        _merge(ws, row, 1, row, n)
+        _set(ws, row, 1, f"{label}{value}", align="left", border=True)
         row += 1
 
     return row
 
 
-def build_workbook(doc: Document) -> Workbook:
+def build_workbook(doc: Document, template: TemplateConfig | None = None) -> Workbook:
+    cfg = template or default_template()
     wb = Workbook()
     ci = wb.active
     ci.title = "CI"
-    _build_sheet(ci, doc, kind="CI")
+    _build_sheet(ci, doc, cfg.ci, cfg)
     pl = wb.create_sheet("PL")
-    _build_sheet(pl, doc, kind="PL")
+    _build_sheet(pl, doc, cfg.pl, cfg)
     return wb
 
 
-def generate_bytes(doc: Document) -> bytes:
-    wb = build_workbook(doc)
+def generate_bytes(doc: Document, template: TemplateConfig | None = None) -> bytes:
+    wb = build_workbook(doc, template)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
